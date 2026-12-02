@@ -1199,36 +1199,53 @@ impl super::Queue {
                 if is_default {
                     unsafe { gl.bind_framebuffer(self.draw_framebuffer(), None) };
                 } else {
-                    unsafe { gl.bind_framebuffer(self.draw_framebuffer(), Some(self.draw_fbo)) };
+                    unsafe { gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.draw_fbo)) };
+
                     let depth_attachments: &[u32] = if self.shared.is_gles2() {
                         &[glow::DEPTH_ATTACHMENT, glow::STENCIL_ATTACHMENT]
                     } else {
                         &[glow::DEPTH_STENCIL_ATTACHMENT]
                     };
+
+                    // Detach both renderbuffer and texture attachments.
                     for &attachment in depth_attachments {
                         unsafe {
+                            gl.framebuffer_renderbuffer(
+                                glow::DRAW_FRAMEBUFFER,
+                                attachment,
+                                glow::RENDERBUFFER,
+                                None,
+                            );
                             gl.framebuffer_texture_2d(
-                                self.draw_framebuffer(),
+                                glow::DRAW_FRAMEBUFFER,
                                 attachment,
                                 glow::TEXTURE_2D,
                                 None,
                                 0,
-                            )
-                        };
+                            );
+                        }
                     }
+
                     for i in 0..self.shared.limits.max_color_attachments {
                         let target = glow::COLOR_ATTACHMENT0 + i;
                         unsafe {
+                            gl.framebuffer_renderbuffer(
+                                glow::DRAW_FRAMEBUFFER,
+                                target,
+                                glow::RENDERBUFFER,
+                                None,
+                            );
                             gl.framebuffer_texture_2d(
-                                self.draw_framebuffer(),
+                                glow::DRAW_FRAMEBUFFER,
                                 target,
                                 glow::TEXTURE_2D,
                                 None,
                                 0,
-                            )
-                        };
+                            );
+                        }
                     }
                 }
+
                 unsafe { gl.color_mask(true, true, true, true) };
                 unsafe { gl.depth_mask(true) };
                 unsafe { gl.stencil_mask(!0) };
