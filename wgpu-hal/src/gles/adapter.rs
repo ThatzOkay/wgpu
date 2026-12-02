@@ -1024,7 +1024,6 @@ impl super::Adapter {
             downlevel_flags.remove(
                 wgt::DownlevelFlags::NON_POWER_OF_TWO_MIPMAPPED_TEXTURES
                     | wgt::DownlevelFlags::COMPARISON_SAMPLERS
-                    | wgt::DownlevelFlags::SHADER_F16_IN_F32,
             );
             downlevel_flags.remove(
                 wgt::DownlevelFlags::ANISOTROPIC_FILTERING | wgt::DownlevelFlags::INDEPENDENT_BLEND,
