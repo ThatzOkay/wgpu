@@ -846,16 +846,9 @@ fn generate_gles2(
         entry_point: "main".into(),
         multiview: None,
     };
-    let mut output = String::new();
-    let reflection = glsl::Writer::new(
-        &mut output,
-        &module,
-        &info,
-        &options,
-        &pipeline,
-        Default::default(),
-    )?
-    .write()?;
+    let mut writer = glsl::Writer::new(String::new(), &options, &pipeline, Default::default());
+    let reflection = writer.write(&module, &info)?;
+    let output = writer.finish();
     Ok((output, reflection))
 }
 
@@ -929,18 +922,10 @@ fn gles2_texture_sampling() {
                     entry_point: "main".into(),
                     multiview: None,
                 };
-                let mut text = String::new();
-                glsl::Writer::new(
-                    &mut text,
-                    &module,
-                    &info,
-                    &options,
-                    &pipeline,
-                    Default::default(),
-                )
-                .unwrap()
-                .write()
-                .unwrap();
+                let mut writer =
+                    glsl::Writer::new(String::new(), &options, &pipeline, Default::default());
+                writer.write(&module, &info).unwrap();
+                let text = writer.finish();
                 let expected = if version == 100 { function } else { "texture" };
                 assert!(text.contains(&format!("{expected}{suffix}(")), "{text}");
             }

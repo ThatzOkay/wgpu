@@ -4,7 +4,7 @@ fn unsupported(feature: &str) -> Error {
     Error::Custom(format!("GLSL ES 1.00 does not support {feature}"))
 }
 
-impl<W: Write> Writer<'_, W> {
+impl<W: Write> ModuleWriter<'_, W> {
     pub(super) fn validate_gles2(&self) -> BackendResult {
         use crate::{Binding, BuiltIn, ScalarKind};
 
