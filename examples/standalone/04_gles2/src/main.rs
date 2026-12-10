@@ -194,7 +194,6 @@ async fn run(
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
-        texture_binding_view_dimension: None,
     };
     let sampled = device.create_texture(&descriptor);
     let mut pixels = [0u8; 784];
