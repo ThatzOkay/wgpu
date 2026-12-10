@@ -1015,21 +1015,6 @@ impl super::Adapter {
         #[cfg_attr(target_family = "wasm", allow(dropping_references))]
         drop(gl);
 
-        let downlevel = wgt::DownlevelCapabilities {
-            flags: downlevel_flags,
-            limits: downlevel_defaults,
-            shader_model: if gles2 {
-                wgt::ShaderModel::Sm2
-            } else {
-                wgt::ShaderModel::Sm5
-            },
-        };
-
-        features.set(
-            wgt::Features::CORE_FEATURES_AND_LIMITS,
-            crate::auxil::supports_core_features_and_limits(&limits, &downlevel),
-        );
-
         Some(crate::ExposedAdapter {
             adapter: super::Adapter {
                 shared: Arc::new(super::AdapterShared {
