@@ -1038,7 +1038,11 @@ impl super::Adapter {
                 downlevel: wgt::DownlevelCapabilities {
                     flags: downlevel_flags,
                     limits: downlevel_defaults,
-                    shader_model: wgt::ShaderModel::Sm5,
+                    shader_model: if gles2 {
+                        wgt::ShaderModel::Sm2
+                    } else {
+                        wgt::ShaderModel::Sm5
+                    },
                 },
                 alignments: crate::Alignments {
                     buffer_copy_offset: wgt::BufferSize::new(4).unwrap(),
