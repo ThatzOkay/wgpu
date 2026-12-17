@@ -122,7 +122,10 @@ use crate::{
     Label, LabelHelpers,
 };
 
-use super::{pass, render_command::ArcRenderCommand, DrawCommandFamily, DrawKind};
+use super::{
+    draw::validate_mesh_draw_multiview, pass, render_command::ArcRenderCommand, DrawCommandFamily,
+    DrawKind,
+};
 
 /// Describes a [`RenderBundleEncoder`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -380,6 +383,7 @@ impl RenderBundleEncoder {
             next_dynamic_offset: 0,
             binder: Binder::new(),
             immediate_state: ImmediateState::default(),
+            multiview_mask: self.context.multiview_mask,
         };
 
         let indices = &state.device.tracker_indices;
@@ -1016,9 +1020,9 @@ fn set_pipeline(
 
     state.pipeline = Some(pipeline.clone());
 
-    state
-        .binder
-        .change_pipeline_layout(pipeline.layout()?, &pipeline.late_sized_buffer_groups);
+    if state.binder.change_pipeline_layout(pipeline.layout()?) {
+        state.immediate_state.immediates_dirty = true;
+    }
 
     state.vertex.update_limits(&pipeline.vertex_steps);
 
@@ -1238,6 +1242,7 @@ fn draw_mesh_tasks(
     group_count_z: u32,
 ) -> Result<(), RenderBundleErrorInner> {
     state.is_ready(DrawCommandFamily::DrawMeshTasks)?;
+    validate_mesh_draw_multiview(&state.device, state.multiview_mask)?;
 
     let limits = &state.device.limits;
     let (groups_size_limit, max_groups) = if state.pipeline.as_ref().unwrap().has_task_shader {
@@ -1285,6 +1290,10 @@ fn multi_draw_indirect(
     state
         .device
         .require_downlevel_flags(wgt::DownlevelFlags::INDIRECT_EXECUTION)?;
+
+    if family == DrawCommandFamily::DrawMeshTasks {
+        validate_mesh_draw_multiview(&state.device, state.multiview_mask)?;
+    }
 
     buffer.check_is_valid()?;
     buffer.same_device(&state.device)?;
@@ -1822,6 +1831,7 @@ struct State {
 
     device: Arc<Device>,
     commands: Vec<ArcRenderCommand>,
+    multiview_mask: Option<NonZeroU32>,
     buffer_memory_init_actions: Vec<BufferInitTrackerAction>,
     texture_memory_init_actions: Vec<TextureInitTrackerAction>,
     next_dynamic_offset: usize,
@@ -1857,12 +1867,12 @@ impl State {
     }
 
     fn flush_immediates(&mut self) {
-        if !self.immediate_state.immediates.is_empty() && self.immediate_state.immediates_dirty {
+        let layout = self.pipeline.as_ref().unwrap().layout().unwrap();
+        if let Some(data) = self.immediate_state.take_dirty(layout) {
             self.commands.push(ArcRenderCommand::SetImmediate {
                 offset: 0,
-                data: self.immediate_state.immediates.clone(),
+                data: data.to_vec(),
             });
-            self.immediate_state.immediates_dirty = false;
         }
     }
 
@@ -1891,8 +1901,8 @@ impl State {
     /// This should be further deduplicated with similar validation on render/compute passes.
     fn is_ready(&mut self, family: DrawCommandFamily) -> Result<(), DrawError> {
         if let Some(pipeline) = self.pipeline.as_ref() {
-            self.binder.check_compatibility(pipeline.as_ref())?;
-            self.binder.check_late_buffer_bindings()?;
+            self.binder
+                .check_compatibility(pipeline.as_ref(), &pipeline.late_sized_buffer_groups)?;
 
             self.vertex.validate(pipeline.as_ref(), &self.binder)?;
 
