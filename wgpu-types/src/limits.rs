@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(doc)]
 use crate::{Features, TextureFormat};
 
+use crate::link_to_wgpu_item;
+
 /// Invoke a macro for each of the limits.
 ///
 /// The supplied macro should take two arguments. The first is a limit name, as
@@ -360,14 +362,10 @@ pub struct Limits {
     /// The maximum total number (`x*y*z`) of rays able to be dispatched by a trace rays call in a ray
     /// tracing pass. Requesting more than 0 during device creation only makes sense if [`Features::EXPERIMENTAL_RAY_TRACING_PIPELINES`]
     /// is enabled.
-    ///
-    /// Currently only affects wgpu-hal
     pub max_ray_dispatch_count: u32,
     /// The maximum number that one can pass into a ray tracing pipeline creation to be the maximum ray
     /// recursion depth. (the maximum of the max ray recursion depth) Requesting more than 0 during device
     /// creation only makes sense if [`Features::EXPERIMENTAL_RAY_TRACING_PIPELINES`] is enabled.
-    ///
-    /// Currently only affects wgpu-hal
     pub max_ray_recursion_depth: u32,
 }
 
@@ -1123,16 +1121,9 @@ impl Limits {
 
 /// Represents the sets of additional limits on an adapter,
 /// which take place when running on downlevel backends.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DownlevelLimits {}
-
-#[allow(clippy::derivable_impls)]
-impl Default for DownlevelLimits {
-    fn default() -> Self {
-        DownlevelLimits {}
-    }
-}
 
 /// Lists various ways the underlying platform does not conform to the WebGPU standard.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1305,12 +1296,6 @@ bitflags::bitflags! {
         /// - GL ES / WebGL
         const NONBLOCKING_QUERY_RESOLVE = 1 << 22;
 
-        /// Allows shaders to use `quantizeToF16`, `pack2x16float`, and `unpack2x16float`, which
-        /// operate on `f16`-precision values stored in `f32`s.
-        ///
-        /// Not supported by Vulkan on Mesa when [`Features::SHADER_F16`] is absent.
-        const SHADER_F16_IN_F32 = 1 << 23;
-
         /// Supports features introduced in MSL 2.1.
         const MSL2_1 = 1 << 24;
 
@@ -1326,17 +1311,46 @@ bitflags::bitflags! {
         /// GLSL ES has no `noperspective` qualifier, so the GLES backend only supports this
         /// on desktop OpenGL, not on GLES/WebGL2.
         const LINEAR_INTERPOLATION = 1 << 26;
+
+        /// Texture views used for bindings can have any `dimension` compatible with the texture.
+        ///
+        /// When this is not present:
+        /// - Texture views used for bindings must specify the same `dimension` as the
+        ///   `texture_binding_view_dimension` inferred/specified when creating the texture.
+        /// - If `texture_binding_view_dimension` is not specified, it will be inferred from the
+        ///   texture dimension and array layer count.
+        /// - `texture_binding_view_dimension` can only be `cube-array` if
+        ///   [`CUBE_ARRAY_TEXTURES`](Self::CUBE_ARRAY_TEXTURES) is supported, and the array
+        ///   layer count must then be a multiple of 6.
+        ///
+        /// See <https://gpuweb.github.io/gpuweb/#dom-gpudevice-createtexture>
+        const ARBITRARY_BINDING_VIEW_DIMENSIONS = 1 << 27;
+        // Free flag slot at 1 << 23
     }
 }
 
 impl DownlevelFlags {
-    /// All flags that indicate if the backend is WebGPU compliant
+    /// Returns the set of flags required for an adapter to be considered WebGPU compliant.
+    ///
+    /// The only downlevel flags that are not required on a compliant adapter are:
+    /// - [`Self::ANISOTROPIC_FILTERING`], because the filtering behavior is
+    ///   implementation-defined, so performing no filtering at all is allowed.
+    /// - [`Self::SURFACE_VIEW_FORMATS`], because [`Surface`] does not exactly
+    ///   correspond to a WebGPU canvas, and most users of `wgpu` desiring
+    ///   strict WebGPU compliance implement canvas view formats by means
+    ///   other than [`Surface`].
+    ///
+    #[doc = link_to_wgpu_item!(struct Surface)]
     #[must_use]
     pub const fn compliant() -> Self {
         // We use manual bit twiddling to make this a const fn as `Sub` and `.remove` aren't const
 
         // WebGPU doesn't actually require aniso
-        Self::from_bits_truncate(Self::all().bits() & !Self::ANISOTROPIC_FILTERING.bits())
+        // or surface view formats, which only apply to `wgpu::Surface`
+        Self::from_bits_truncate(
+            Self::all().bits()
+                & !(Self::ANISOTROPIC_FILTERING.bits() | Self::SURFACE_VIEW_FORMATS.bits()),
+        )
     }
 }
 

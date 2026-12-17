@@ -1,4 +1,5 @@
 use alloc::boxed::Box;
+use core::num::NonZeroU32;
 
 use thiserror::Error;
 
@@ -9,7 +10,8 @@ use crate::command::pass;
 use crate::resource::InvalidResourceError;
 use crate::validation::InvalidWorkgroupSizeError;
 use crate::{
-    binding_model::{BindingError, ImmediateUploadError, LateMinBufferBindingSizeMismatch},
+    binding_model::{BindingError, ImmediateUploadError},
+    device::Device,
     resource::{
         DestroyedResourceError, MissingBufferUsageError, MissingTextureUsageError,
         ResourceErrorIdent,
@@ -54,8 +56,7 @@ pub enum DrawError {
         strip_index_format: Option<wgt::IndexFormat>,
         buffer_format: wgt::IndexFormat,
     },
-    #[error(transparent)]
-    BindingSizeTooSmall(#[from] LateMinBufferBindingSizeMismatch),
+
     #[error(
         "Wrong pipeline type for this draw command. Attempted to call {} draw command on {} pipeline",
         if *wanted_mesh_pipeline {"mesh shader"} else {"standard"},
@@ -65,7 +66,7 @@ pub enum DrawError {
     #[error(transparent)]
     InvalidGroupSize(#[from] InvalidWorkgroupSizeError),
     #[error(
-        "Mesh shader calls in multiview render passes require enabling the `EXPERIMENTAL_MESH_SHADER_MULTIVIEW` feature, and the highest bit ({highest_view_index}) in the multiview mask must be <= `Limits::max_multiview_view_count` ({max_multiviews})"
+        "Mesh shader calls in multiview render passes require enabling the `EXPERIMENTAL_MESH_SHADER_MULTIVIEW` feature, and the highest bit ({highest_view_index}) in the multiview mask must be less than `Limits::max_mesh_multiview_view_count` ({max_multiviews})"
     )]
     MeshPipelineMultiviewLimitsViolated {
         highest_view_index: u32,
@@ -170,11 +171,27 @@ impl WebGpuError for RenderCommandError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Rect<T> {
-    pub x: T,
-    pub y: T,
-    pub w: T,
-    pub h: T,
+pub use wgt::Rect;
+
+/// Validates a mesh shader draw against the multiview mask of the render pass or render bundle
+/// it is recorded in.
+pub(crate) fn validate_mesh_draw_multiview(
+    device: &Device,
+    multiview_mask: Option<NonZeroU32>,
+) -> Result<(), DrawError> {
+    if let Some(mv) = multiview_mask {
+        let highest_bit = 31 - mv.leading_zeros();
+
+        if !device
+            .features
+            .contains(wgt::Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW)
+            || highest_bit >= device.limits.max_mesh_multiview_view_count
+        {
+            return Err(DrawError::MeshPipelineMultiviewLimitsViolated {
+                highest_view_index: highest_bit,
+                max_multiviews: device.limits.max_mesh_multiview_view_count,
+            });
+        }
+    }
+    Ok(())
 }

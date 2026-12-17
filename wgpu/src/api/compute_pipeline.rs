@@ -28,6 +28,15 @@ impl ComputePipeline {
         BindGroupLayout { inner: bind_group }
     }
 
+    /// Get the subgroup size of the compute pipeline.
+    ///
+    /// Returns `None` unless [`Features::COMPUTE_PIPELINE_SUBGROUP_SIZE`] is enabled on the device.
+    /// On Metal the value is
+    /// [`threadExecutionWidth`](https://developer.apple.com/documentation/metal/mtlcomputepipelinestate/threadexecutionwidth).
+    pub fn get_subgroup_size(&self) -> Option<u32> {
+        self.inner.get_subgroup_size()
+    }
+
     #[cfg(custom)]
     /// Returns custom implementation of ComputePipeline (if custom backend and is internally T)
     pub fn as_custom<T: custom::ComputePipelineInterface>(&self) -> Option<&T> {
@@ -97,6 +106,7 @@ pub struct ComputePipelineDescriptor<'a> {
     /// selected.
     // NOTE: keep phrasing in sync. with `FragmentState::entry_point`
     // NOTE: keep phrasing in sync. with `VertexState::entry_point`
+    // NOTE: keep phrasing in sync. with `RayTracingStage::entry_point`
     pub entry_point: Option<&'a str>,
     /// Advanced options for when this pipeline is compiled
     ///

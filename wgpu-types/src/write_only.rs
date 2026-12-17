@@ -46,7 +46,7 @@ pub struct WriteOnly<'a, T: ?Sized> {
     /// The data which this write-only reference allows **writing** to.
     ///
     /// This field is not `&mut T`, because if it were, it would assert to the compiler
-    /// that spurious reads may be inserted, and is is unclear whether those spurious reads
+    /// that spurious reads may be inserted, and it is unclear whether those spurious reads
     /// are acceptable.
     ptr: NonNull<T>,
 
@@ -1017,7 +1017,7 @@ mod tests {
 
     /// Test that slicing correctly panics on an out-of-bounds range.
     #[test]
-    #[expect(clippy::reversed_empty_ranges)]
+    #[expect(clippy::reversed_empty_ranges, reason = "testing out-of-bounds ranges")]
     fn slice_bounds_check_failures() {
         // RangeBounds isn’t dyn compatible, so we can’t make a list of test cases and have to
         // use a generic function.

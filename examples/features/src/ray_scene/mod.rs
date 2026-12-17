@@ -487,6 +487,8 @@ impl crate::framework::Example for Example {
                         transform,
                         blas_index as u32,
                         0xff,
+                        0,
+                        wgpu::AccelerationStructureInstanceFlags::empty(),
                     ));
                 }
             }

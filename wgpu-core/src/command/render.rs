@@ -15,6 +15,7 @@ use crate::{
     binding_model::{BindError, BindGroup, ImmediateUploadError},
     command::{
         bind::Binder,
+        draw::validate_mesh_draw_multiview,
         memory_init::{fixup_discarded_surfaces, SurfacesInDiscardState, TextureSurfaceDiscard},
         pass::{self, flush_bindings_helper, ImmediateState},
         pass_base, pass_try,
@@ -669,8 +670,9 @@ struct State<'scope, 'snatch_guard, 'cmd_enc> {
 impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
     fn is_ready(&self, family: DrawCommandFamily) -> Result<(), DrawError> {
         if let Some(pipeline) = self.pipeline.as_ref() {
-            self.pass.binder.check_compatibility(pipeline.as_ref())?;
-            self.pass.binder.check_late_buffer_bindings()?;
+            self.pass
+                .binder
+                .check_compatibility(pipeline.as_ref(), &pipeline.late_sized_buffer_groups)?;
 
             if self.blend_constant == OptionalState::Required {
                 return Err(DrawError::MissingBlendConstant);
@@ -2732,6 +2734,11 @@ pub(super) fn encode_render_pass(
                 )
                 .map_pass_err(pass_scope)?;
         }
+
+        // Backends may have deferred setup work for the pass's indirect
+        // multi-draws (e.g. Metal indirect-command-buffer generation); encode
+        // it after indirect validation so it reads validated draw arguments.
+        unsafe { transit.encode_deferred_multi_draws() };
     }
 
     encoder.close_and_swap().map_pass_err(pass_scope)?;
@@ -2796,11 +2803,7 @@ fn set_pipeline(
     }
 
     // Rebind resource
-    pass::change_pipeline_layout::<RenderPassErrorInner>(
-        &mut state.pass,
-        pipeline.layout()?,
-        &pipeline.late_sized_buffer_groups,
-    )?;
+    pass::change_pipeline_layout::<RenderPassErrorInner>(&mut state.pass, pipeline.layout()?)?;
 
     // Update vertex buffer limits.
     state.vertex.update_limits(&pipeline.vertex_steps);
@@ -3063,26 +3066,6 @@ fn set_scissor(state: &mut State, rect: Rect<u32>) -> Result<(), RenderPassError
     Ok(())
 }
 
-fn validate_mesh_draw_multiview(state: &State) -> Result<(), RenderPassErrorInner> {
-    if let Some(mv) = state.info.multiview_mask {
-        let highest_bit = 31 - mv.leading_zeros();
-
-        let features = state.pass.base.device.features;
-
-        if !features.contains(wgt::Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW)
-            || highest_bit > state.pass.base.device.limits.max_mesh_multiview_view_count
-        {
-            return Err(RenderPassErrorInner::Draw(
-                DrawError::MeshPipelineMultiviewLimitsViolated {
-                    highest_view_index: highest_bit,
-                    max_multiviews: state.pass.base.device.limits.max_mesh_multiview_view_count,
-                },
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn draw(
     state: &mut State,
     vertex_count: u32,
@@ -3174,7 +3157,7 @@ fn draw_mesh_tasks(
 
     state.flush_bindings()?;
     state.flush_immediates();
-    validate_mesh_draw_multiview(state)?;
+    validate_mesh_draw_multiview(state.pass.base.device, state.info.multiview_mask)?;
 
     let limits = &state.pass.base.device.limits;
     let (groups_size_limit, max_groups) = if state.pipeline.as_ref().unwrap().has_task_shader {
@@ -3232,7 +3215,7 @@ fn multi_draw_indirect(
     state.flush_immediates();
 
     if family == DrawCommandFamily::DrawMeshTasks {
-        validate_mesh_draw_multiview(state)?;
+        validate_mesh_draw_multiview(state.pass.base.device, state.info.multiview_mask)?;
     }
 
     state
@@ -3263,6 +3246,21 @@ fn multi_draw_indirect(
         }
     };
 
+    let validate_indirect = state.pass.base.device.indirect_validation.is_some()
+        && family != DrawCommandFamily::DrawMeshTasks;
+    state.pass.scope.buffers.merge_single(
+        &indirect_buffer,
+        if validate_indirect {
+            wgt::BufferUses::STORAGE_READ_ONLY
+        } else {
+            wgt::BufferUses::INDIRECT
+        },
+    )?;
+
+    if count == 0 {
+        return Ok(());
+    }
+
     state.pass.base.buffer_memory_init_actions.extend(
         indirect_buffer.initialization_status.read().create_action(
             &indirect_buffer,
@@ -3291,15 +3289,7 @@ fn multi_draw_indirect(
         }
     }
 
-    if state.pass.base.device.indirect_validation.is_some()
-        && family != DrawCommandFamily::DrawMeshTasks
-    {
-        state
-            .pass
-            .scope
-            .buffers
-            .merge_single(&indirect_buffer, wgt::BufferUses::STORAGE_READ_ONLY)?;
-
+    if validate_indirect {
         struct DrawData {
             buffer_index: usize,
             offset: u64,
@@ -3389,12 +3379,6 @@ fn multi_draw_indirect(
 
         draw_ctx.draw(current_draw_data);
     } else {
-        state
-            .pass
-            .scope
-            .buffers
-            .merge_single(&indirect_buffer, wgt::BufferUses::INDIRECT)?;
-
         draw(
             state.pass.base.raw_encoder,
             family,
@@ -3429,7 +3413,7 @@ fn multi_draw_indirect_count(
     state.flush_immediates();
 
     if family == DrawCommandFamily::DrawMeshTasks {
-        validate_mesh_draw_multiview(state)?;
+        validate_mesh_draw_multiview(state.pass.base.device, state.info.multiview_mask)?;
     }
 
     let stride = get_src_stride_of_indirect_args(family);
